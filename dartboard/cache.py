@@ -1,19 +1,22 @@
 import logging
 import time
+from collections.abc import MutableMapping
 
 import internetarchive as ia
 
 from datetime import datetime
+
+from cachetools import TTLCache
 from internetarchive import ArchiveSession, Item
-
-# item identifier: (item object, time last checked)
-items: dict[str, tuple[Item, datetime]] = {}
-
-session: ArchiveSession | None = None
 
 # TTL for cached items in seconds
 CACHE_TTL_SECONDS = 60 * 60  # 1 hour
 MAX_WAIT_FOR_ITEM_TRIES = 400
+
+# item identifier: (item object, time last checked)
+items: MutableMapping[str, tuple[Item, datetime]] = TTLCache(maxsize=1000, ttl=CACHE_TTL_SECONDS)
+
+session: ArchiveSession | None = None
 
 def get_item(identifier: str, *, cache: bool = True) -> Item:
     """Get the cached item object for an identifier, or fetch it if not cached"""

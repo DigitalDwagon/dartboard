@@ -1,4 +1,5 @@
 import errno
+from functools import reduce
 import hashlib
 import json
 import logging
@@ -15,6 +16,13 @@ from dartboard.__version__ import version
 from dartboard.config import config
 from dartboard.items import UploaderMeta
 
+
+def _json_merge(initial: dict[str, str | list[str]], changes: dict[str, str | list[str]]) -> dict[
+    str, str | list[str]]:
+    # TODO: are there any fields we should merge instead of simple overwriting
+    for key, value in changes.items():
+        initial[key] = value
+    return initial
 
 class DartboardItem:
     def _detect_identifier(self) -> str:
@@ -104,7 +112,7 @@ class DartboardItem:
 
         # remove __ia_meta.json and __uploader_meta.json from the list
         for filepath, destination in list(files.items()):
-            if destination in ("__ia_meta.json", "__uploader_meta.json"):
+            if destination.startswith("__"):
                 _ = files.pop(filepath, None)
 
         if self.item_exists:
@@ -232,37 +240,66 @@ class DartboardItem:
                         continue
                     raise
 
+    def _get_metadata_changes(self, settings: UploaderMeta, metadata: dict[str, str | list[str]], *, new_item: bool = False) -> dict[str, str | list[str]]:
+        existing_diff: dict[str, str | list[str]] = {}
 
-    def _get_metadata_changes(self, metadata: dict[str, str | list[str]]) -> dict[str, str | list[str]]:
-        item = cache.get_item(self.identifier) # no cache=False here since waiting for the item will get a fresh one into the cache already
-        item_metadata = item.metadata
-        metadata_changes: dict[str, str | list[str]] = {}
+        if not new_item:
+            item = cache.get_item(self.identifier) # no cache=False here since waiting for the item will get a fresh one into the cache already
+            item_metadata = item.metadata
 
-        # diff the metadata
-        # keys that are in metadata but not in item_metadata or keys that are present in both, but have different values
-        # ignore keys that are only in item_metadata
-        for key in metadata.keys():
-            if key == "description" and "<a" in metadata[key]:
-                # TODO: IA sanitizes description HTML (eg. with nofollow) so this will result in us always updating the description field...
-                # For now we just skip it
-                continue
+            # diff the metadata
+            # keys that are in metadata but not in item_metadata or keys that are present in both, but have different values
+            # ignore keys that are only in item_metadata
+            for key in metadata.keys():
+                if key == "description" and "<a" in metadata[key]:
+                    # TODO: IA sanitizes description HTML (eg. with nofollow) so this will result in us always updating the description field...
+                    # For now we just skip it
+                    continue
 
-            if key not in item_metadata:
-                metadata_changes[key] = metadata[key]
-                continue
+                if key not in item_metadata:
+                    existing_diff[key] = metadata[key]
+                    continue
 
-            if isinstance(item_metadata[key], list) or isinstance(metadata[key], list):
-                item_value = item_metadata[key] if isinstance(item_metadata[key], list) else [item_metadata[key]]
-                metadata_value = metadata[key] if isinstance(metadata[key], list) else [metadata[key]]
-                value = list(set(item_value) | set(metadata_value))
+                if isinstance(item_metadata[key], list) or isinstance(metadata[key], list):
+                    item_value = item_metadata[key] if isinstance(item_metadata[key], list) else [item_metadata[key]]
+                    metadata_value = metadata[key] if isinstance(metadata[key], list) else [metadata[key]]
+                    value = list(set(item_value) | set(metadata_value))
 
-                if len(value) > len(item_value):
-                    metadata_changes[key] = value  # pyright: ignore[reportArgumentType] TODO
-                continue
+                    if len(value) > len(item_value):
+                        existing_diff[key] = value  # pyright: ignore[reportArgumentType] TODO
+                    continue
 
-            if item_metadata[key] != metadata[key]:
-                metadata_changes[key] = metadata[key]
-        return metadata_changes
+                if item_metadata[key] != metadata[key]:
+                    existing_diff[key] = metadata[key]
+        else:
+            existing_diff = metadata
+
+        # Check for __ia_meta.json.(N)
+        additional_files = [f for f in self.path.iterdir() if not f.is_dir() and not f.is_symlink() and f.name.startswith("__ia_meta.json.")]
+        additional_files.sort() # apply changes in order
+
+        all_diffs = [existing_diff]
+        for f in additional_files:
+            with open(f, "r", encoding="utf-8") as file:
+                all_diffs.append(json.load(file))
+
+        if settings.set_upload_state:
+            all_diffs.append({"upload_state": "uploaded"})
+
+        changes: dict[str, str | list[str]] = reduce(_json_merge, all_diffs)
+
+        logging.info(f"Finished merging metadata. Changes: {changes}")
+
+        if (self.path / "__ia_meta.json").exists():
+            additional_files.append(self.path / "__ia_meta.json")
+
+        logging.info("Completing IA metadata files...")
+        for f in additional_files:
+            self._finish_file(f)
+
+        return changes
+
+
 
     def upload(self) -> bool:
         logging.info(f"Uploading {self.path}...")
@@ -320,19 +357,46 @@ class DartboardItem:
             if settings.set_upload_state:
                 metadata["upload_state"] = "uploaded"
 
-            item = cache.wait_for_item(self.identifier)
-            metadata_changes = self._get_metadata_changes(metadata)
-            if metadata_changes:
-                logging.info(f"Updating metadata for {self.identifier}...")
-                logging.info(f"Metadata changes: {json.dumps(metadata_changes, indent=4)}")
-                _ = item.modify_metadata(metadata_changes) # TODO will the library raise for status for us?
+            # If the item was newly created, all we have to do is change upload-state and similar if necessary,
+            # and apply changes from "__ia_meta.json.1" and further files.
+            # Otherwise, we should diff the metadata first.
+            # In daemon mode, if the item isn't immediately available, we should just write __ia_meta.json with changes
+            # and exit, edits can be picked up in the next regular on-disk pass, instead of busy-waiting for the item to
+            # be ready.
 
+            metadata_changes = {}
 
-        if (self.path / "__ia_meta.json").exists():
-            self._finish_file(self.path / "__ia_meta.json")
-        if (self.path / "__uploader_meta.json").exists():
-            self._finish_file(self.path / "__uploader_meta.json")
-        self._cleanup_empty_directories()
+            try:
+
+                if config.daemon_mode:
+                    item = cache.get_item(self.identifier, cache=False)
+                else:
+                    item = cache.wait_for_item(self.identifier)
+                metadata_changes = self._get_metadata_changes(settings, metadata, new_item=not self.item_exists)
+
+                if not item.exists:
+                    raise RuntimeError(f"Item {item.identifier} doesn't exist (or doesn't exist yet) so metadata can't be changed.")
+
+                if metadata_changes:
+                        logging.info(f"Updating metadata for {self.identifier}...")
+                        logging.info(f"Metadata changes: {json.dumps(metadata_changes, indent=4)}")
+                        _ = item.modify_metadata(metadata_changes) # TODO will the library raise for status for us?
+
+                if (self.path / "__ia_meta.json").exists():
+                    self._finish_file(self.path / "__ia_meta.json")
+                if (self.path / "__uploader_meta.json").exists():
+                    self._finish_file(self.path / "__uploader_meta.json")
+                self._cleanup_empty_directories()
+
+            except Exception as e:
+                if not config.daemon_mode:
+                    raise e
+                logging.exception(f"Failed to update metadata for {self.identifier}: {e}")
+                if metadata_changes:
+                    logging.info(f"Writing metadata changes to __ia_meta.json for next pass...")
+
+                    with open(self.path / "__ia_meta.json", "w", encoding="utf-8") as file:
+                        _ = file.write(json.dumps(metadata_changes, indent=4))
 
         logging.info(f"Success! Upload complete - {self.identifier} is now available at https://archive.org/details/{self.identifier}")
         return True

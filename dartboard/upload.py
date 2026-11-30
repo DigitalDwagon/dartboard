@@ -184,7 +184,10 @@ class DartboardItem:
                 metadata["scanner"] = []
             if isinstance(metadata["scanner"], str):
                 metadata["scanner"] = [metadata["scanner"]]
-            metadata["scanner"].append(f"dartboard (v{version})")
+
+            if not any("dartboard" in i for i in metadata["scanner"]):
+                # to prevent duplicates in case meta has dartboard from some previous run
+                metadata["scanner"].append(f"dartboard (v{version})")
 
         if settings.set_upload_state:
             metadata["upload_state"] = "uploading"

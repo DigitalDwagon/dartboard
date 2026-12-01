@@ -48,12 +48,15 @@ You can also specify dartboard settings for that item with an `__uploader_meta.j
 ```
 (Values shown above are the defaults. The comments in JSON are only to make reading easier - don't include them when running the actual command)
 
+To enable future changes, all files (not folders) in the base of the item folder starting with `__` will be ignored by the uploader, though currently only `__ia_meta.json` and `__uploader_meta.json` are used.
+
 ## Uploading multiple items (daemon mode)
 dartboard can also be used to upload multiple items to the Internet Archive at once in daemon mode. 
 ```
 dartboard --daemon
 ```
 In daemon mode, dartboard will automatically upload any files inside the "staging directory" to corresponding items on the Internet Archive, and it will also watch that directory for new files and upload them as they arrive.
+
 
 For example, let's say you make these files:
 ```
@@ -63,4 +66,6 @@ For example, let's say you make these files:
 ```
 dartboard will automatically upload `foo.txt` to the item `IDENTIFIER1` if it already exists (if it does not exist, it will do nothing until you provide an `__ia_meta.json`). It will also upload `bar.txt` to `IDENTIFIER2`, creating the item if it does not exist since metadata is specified. Items are uploaded using the same rules as uploading a single directory.
 
-It will automatically retry uploads until they are either successfully uploaded or attempted too many times, as specified in `config.json`. Items that fail too many times OR have errors that cannot be fixed by retrying (such as: the identifier is in use by an item your account cannot edit, the identifier is for an item that is darked, etc) will be moved to the failed item directory for manual intervention. Successfully uploaded files will either be moved to the done directory or automatically deleted, as specified in the config.
+Please note: dartboard running in daemon mode expects that files will be placed in the staging directory atomically - that is, they will be fully written in another location (on the same filesystem) first, and then moved into the staging folder. Opening and writing to files in the staging directory may result in partially-written files being uploaded to IA. 
+
+It will automatically retry uploads (one try per disk scan interval) until they are either successfully uploaded or an operator manually intervenes. Items that the code detects have errors that cannot be fixed by retrying (such as: the identifier is in use by an item your account cannot edit, the identifier is for an item that is darked, etc) will be moved to the failed item directory for manual intervention. (This is not yet implemented). Successfully uploaded files will either be moved to the done directory or automatically deleted, as specified in the config.

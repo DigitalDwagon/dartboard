@@ -1,8 +1,6 @@
 import argparse
-import json
 import logging
 import os.path
-import re
 import time
 from pathlib import Path
 import internetarchive as ia
@@ -10,9 +8,8 @@ import internetarchive as ia
 from watchdog.observers import Observer
 
 from dartboard import cache
-import dartboard
 from dartboard.__version__ import version
-from dartboard.config import Config, config, load_config
+from dartboard.config import config, load_config
 from dartboard.upload import DartboardItem
 from dartboard.watch import UploadEventHandler
 

@@ -33,7 +33,7 @@ module-root = ""
 
 [tool.basedpyright]
 failOnWarnings = false
+exclude = ["tests"]
 
 [project.scripts]
 dartboard = "dartboard.main:main"
-

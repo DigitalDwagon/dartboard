@@ -14,6 +14,7 @@ steps:
     image: python:${PYTHON_VERSION}
     commands:
       - python -m pip install --upgrade pip uv
-      - uv sync --python "${PYTHON_VERSION}"
-      - uv run dartboard --help
-      - uv run basedpyright
+      - uv sync --frozen --python "${PYTHON_VERSION}"
+      - uv run --no-sync dartboard --help
+      - uv run --no-sync basedpyright
+      - uv run --no-sync pytest

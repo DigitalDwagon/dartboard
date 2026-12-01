@@ -69,3 +69,6 @@ dartboard will automatically upload `foo.txt` to the item `IDENTIFIER1` if it al
 Please note: dartboard running in daemon mode expects that files will be placed in the staging directory atomically - that is, they will be fully written in another location (on the same filesystem) first, and then moved into the staging folder. Opening and writing to files in the staging directory may result in partially-written files being uploaded to IA. 
 
 It will automatically retry uploads (one try per disk scan interval) until they are either successfully uploaded or an operator manually intervenes. Items that the code detects have errors that cannot be fixed by retrying (such as: the identifier is in use by an item your account cannot edit, the identifier is for an item that is darked, etc) will be moved to the failed item directory for manual intervention. (This is not yet implemented). Successfully uploaded files will either be moved to the done directory or automatically deleted, as specified in the config.
+
+---
+**AI Disclaimer:** LLMs were used to generate tests for the project with little supervision, as they only function as an extra layer to check that the code works. All other code was carefully written and verified by hand. 

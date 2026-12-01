@@ -91,6 +91,7 @@ class UploadEventHandler(FileSystemEventHandler):
         self._stop_event: threading.Event = threading.Event()
         self._scan_thread: threading.Thread = threading.Thread(target=self._scan_loop, daemon=True)
         scan_staging_directory(self.executor)
+        self._scan_thread.start()
 
 
     def _scan_loop(self):

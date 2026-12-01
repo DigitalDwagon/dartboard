@@ -86,7 +86,7 @@ def submit_upload(item_path: Path) -> None:
 
 class UploadEventHandler(FileSystemEventHandler):
     def __init__(self):
-        self.executor: ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+        self.executor: ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor(max_workers=config.max_concurrent_uploads)
 
         self._stop_event: threading.Event = threading.Event()
         self._scan_thread: threading.Thread = threading.Thread(target=self._scan_loop, daemon=True)

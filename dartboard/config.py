@@ -21,6 +21,8 @@ class Config:
     start_delay: int = 5 # Allow some time for additional file changes to be made before trying to start the upload.
     max_retries: int = 3 # Maximum number of tries for each individual file to upload before moving the item to ./dartboard-failed
 
+    max_concurrent_uploads: int = 3 # Maximum number of concurrently uploaded items
+
     scan_interval: int = 3600 # How often to check the disk and start jobs. This will pick up jobs that fail, etc.
 
 config: Config = Config()

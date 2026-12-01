@@ -10,7 +10,6 @@ from pathlib import Path
 
 import requests
 
-import dartboard
 from dartboard import cache
 from dartboard.__version__ import version
 from dartboard.config import config
@@ -40,11 +39,22 @@ class DartboardItem:
         return identifier
 
     def __init__(self, *, path: Path):
+
+
         if not path.is_dir():
             raise ValueError(f"Provided item path ({path}) is not a directory.")
 
         self.path: Path = path.absolute()
         self.identifier: str = self._detect_identifier()
+
+        self.logger: logging.Logger = logging.getLogger(__name__)
+        self.logger.setLevel(logging.INFO)
+        self.logger.propagate = False
+
+        handler = logging.StreamHandler()
+        handler.setFormatter(
+            logging.Formatter(f'%(asctime)s | {self.identifier} | %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+        self.logger.addHandler(handler)
 
         self.item_exists: bool = False
         if not config.fast:
@@ -63,10 +73,10 @@ class DartboardItem:
         destination = parent / self.identifier / rel_path
 
         if config.dry_run:
-            logging.info(f"Dry run: Skipped moving {file} to {destination}")
+            self.logger.info(f"Dry run: Skipped moving {file} to {destination}")
             return
 
-        logging.info(f"Moving {str(file)} to {str(destination)}")
+        self.logger.info(f"Moving {str(file)} to {str(destination)}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         _ = shutil.move(str(file), str(destination))
 
@@ -79,15 +89,15 @@ class DartboardItem:
         if not config.daemon_mode:
             raise RuntimeError(f"A file was failed: {file}")
 
-        logging.error(f"A file was failed: {file}")
+        self.logger.error(f"A file was failed: {file}")
         self._move_file(file=file, parent=Path(config.failure_directory))
 
     def _finish_file(self, file: Path):
         if config.dry_run:
-            logging.info(f"Dry run: Not cleaning up {file}")
+            self.logger.info(f"Dry run: Not cleaning up {file}")
             return
         if config.delete_after_upload:
-            logging.info(f"Deleting finished file {str(file)}")
+            self.logger.info(f"Deleting finished file {str(file)}")
             file.unlink()
             return
         if config.daemon_mode:
@@ -132,7 +142,7 @@ class DartboardItem:
             if ia_file:
                 md5_remote = ia_file.get("md5")
                 if not md5_remote:
-                    logging.error(
+                    self.logger.error(
                         f"{destination} already exists in {self.identifier}. No md5 to compare, failing file...")
                     self._fail_file(Path(filepath))
                     _ = files.pop(filepath, None)
@@ -142,19 +152,19 @@ class DartboardItem:
                     with open(filepath, "rb") as f:
                         md5_local = hashlib.file_digest(f, "md5").hexdigest()
                 except Exception:
-                    logging.error(f"Failed to read local file {filepath} for hashing", exc_info=True)
+                    self.logger.error(f"Failed to read local file {filepath} for hashing", exc_info=True)
                     raise
 
                 if md5_remote == md5_local:
-                    logging.info(f"{destination} already exists in {self.identifier}. Skipping...")
+                    self.logger.info(f"{destination} already exists in {self.identifier}. Skipping...")
                     _ = files.pop(filepath, None)
                     self._finish_file(Path(filepath))
                     continue
                 else:
-                    logging.error(
+                    self.logger.error(
                         f"{destination} already exists in {self.identifier}, but the hashes don't match. Failing file...")
-                    logging.error(f"local file: {md5_local}")
-                    logging.error(f"remote file: {md5_remote}")
+                    self.logger.error(f"local file: {md5_local}")
+                    self.logger.error(f"remote file: {md5_remote}")
                     self._fail_file(Path(filepath))
                     _ = files.pop(filepath, None)
                     continue
@@ -228,15 +238,15 @@ class DartboardItem:
                     continue
 
                 if config.dry_run:
-                    logging.info(f"Dry run: Skipped removing empty directory {directory}")
+                    self.logger.info(f"Dry run: Skipped removing empty directory {directory}")
                     continue
 
-                logging.info(f"Cleanup: Removing empty directory {directory}")
+                self.logger.info(f"Cleanup: Removing empty directory {directory}")
                 try:
                     directory.rmdir()
                 except OSError as error:
                     if error.errno in (errno.ENOTEMPTY, errno.EEXIST) or getattr(error, "winerror", None) == 145:
-                        logging.info(f"Skipping directory that is no longer empty: {directory}")
+                        self.logger.info(f"Skipping directory that is no longer empty: {directory}")
                         continue
                     raise
 
@@ -288,12 +298,12 @@ class DartboardItem:
 
         changes: dict[str, str | list[str]] = reduce(_json_merge, all_diffs)
 
-        logging.info(f"Finished merging metadata. Changes: {changes}")
+        self.logger.info(f"Finished merging metadata. Changes: {changes}")
 
         if (self.path / "__ia_meta.json").exists():
             additional_files.append(self.path / "__ia_meta.json")
 
-        logging.info("Completing IA metadata files...")
+        self.logger.info("Completing IA metadata files...")
         for f in additional_files:
             self._finish_file(f)
 
@@ -302,8 +312,8 @@ class DartboardItem:
 
 
     def upload(self) -> bool:
-        logging.info(f"Uploading {self.path}...")
-        logging.info(f"Identifier: {self.identifier} - this item will try to upload to https://archive.org/details/{self.identifier}")
+        self.logger.info(f"Uploading {self.path}...")
+        self.logger.info(f"Identifier: {self.identifier} - this item will try to upload to https://archive.org/details/{self.identifier}")
 
         metadata, settings = self._load_meta_info()
         if not self.item_exists:
@@ -311,7 +321,7 @@ class DartboardItem:
                 raise RuntimeError(f"No metadata found for {self.identifier} and the item doesn't already exist. Can't upload.")
             if not "mediatype" in metadata or not "collection" in metadata:
                 raise RuntimeError(f"{self.identifier} doesn't exist, and mediatype or collection metadata is missing. Can't upload.")
-        logging.info(f"Metadata: {json.dumps(metadata, indent=4)}") # TODO is this worth keeping?
+        self.logger.info(f"Metadata: {json.dumps(metadata, indent=4)}") # TODO is this worth keeping?
 
         files_to_upload = self._get_files_to_upload()
         headers: dict[str, str | list[str]] = {}
@@ -327,10 +337,10 @@ class DartboardItem:
 
         item = cache.get_item(self.identifier)
         for index, (local_path, remote_path) in enumerate(list(files_to_upload.items())):
-            logging.info(f"Uploading {local_path}...")
+            self.logger.info(f"Uploading {local_path}...")
 
             if config.dry_run:
-                logging.info(f"Dry run, not uploading {local_path}...")
+                self.logger.info(f"Dry run, not uploading {local_path}...")
                 continue
 
             try:
@@ -346,7 +356,7 @@ class DartboardItem:
                         continue
                     resp.raise_for_status() # TODO is this necessary, or will the library raise for us?
             except Exception as e:
-                logging.exception(f"Failed to upload {local_path}: {e}")
+                self.logger.exception(f"Failed to upload {local_path}: {e}")
                 raise e
 
             self._finish_file(Path(local_path))
@@ -378,8 +388,8 @@ class DartboardItem:
                     raise RuntimeError(f"Item {item.identifier} doesn't exist (or doesn't exist yet) so metadata can't be changed.")
 
                 if metadata_changes:
-                        logging.info(f"Updating metadata for {self.identifier}...")
-                        logging.info(f"Metadata changes: {json.dumps(metadata_changes, indent=4)}")
+                        self.logger.info(f"Updating metadata for {self.identifier}...")
+                        self.logger.info(f"Metadata changes: {json.dumps(metadata_changes, indent=4)}")
                         _ = item.modify_metadata(metadata_changes) # TODO will the library raise for status for us?
 
                 if (self.path / "__ia_meta.json").exists():
@@ -391,12 +401,12 @@ class DartboardItem:
             except Exception as e:
                 if not config.daemon_mode:
                     raise e
-                logging.exception(f"Failed to update metadata for {self.identifier}: {e}")
+                self.logger.exception(f"Failed to update metadata for {self.identifier}: {e}")
                 if metadata_changes:
-                    logging.info(f"Writing metadata changes to __ia_meta.json for next pass...")
+                    self.logger.info(f"Writing metadata changes to __ia_meta.json for next pass...")
 
                     with open(self.path / "__ia_meta.json", "w", encoding="utf-8") as file:
                         _ = file.write(json.dumps(metadata_changes, indent=4))
 
-        logging.info(f"Success! Upload complete - {self.identifier} is now available at https://archive.org/details/{self.identifier}")
+        self.logger.info(f"Success! Upload complete - {self.identifier} is now available at https://archive.org/details/{self.identifier}")
         return True

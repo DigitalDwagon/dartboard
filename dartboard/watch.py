@@ -80,6 +80,9 @@ def submit_upload(item_path: Path) -> None:
 
             if not result:
                 raise RuntimeError(f"Upload for {item_path!r} failed.")
+    except Exception as ex:
+        logging.error("Error while uploading item %s", item_path.absolute())
+        logging.error(ex)
     finally:
         with lock:
             in_progress_items.discard(item_key)

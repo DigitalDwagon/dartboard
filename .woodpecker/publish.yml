@@ -13,3 +13,14 @@ steps:
       - python -m pip install --upgrade pip uv
       - uv build
       - uv publish --token "$PYPI_TOKEN"
+
+  - name: publish-docker-image
+    image: woodpeckerci/plugin-docker-buildx
+    settings:
+      repo: ghcr.io/digitaldwagon/dartboard
+      auto_tag: true
+      registry: ghcr.io
+      username:
+        from_secret: docker_username
+      password:
+        from_secret: docker_password

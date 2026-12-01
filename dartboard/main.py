@@ -52,6 +52,13 @@ def main():
     config.daemon_mode = config.daemon_mode or args.daemon
 
     logging.info("Testing Internet Archive credentials...")
+    if not config.s3_key:
+        logging.exception("IA S3 access key not set!")
+        exit(1)
+    if not config.s3_secret:
+        logging.exception("IA S3 secret key not set!")
+        exit(1)
+
     try:
         username = ia.get_username(config.s3_key, config.s3_secret)
         logging.info(f"Logged in as: {username}")

@@ -102,7 +102,9 @@ def test_scan_staging_directory_submits_each_item(tmp_path, monkeypatch):
     config.staging_directory = str(staging)
 
     submitted = []
-    monkeypatch.setattr(watch, "submit_upload", lambda path: submitted.append(path))
+    monkeypatch.setattr(
+        watch, "submit_upload", lambda path, queued_at: submitted.append(path)
+    )
     executor = ThreadPoolExecutor(max_workers=2)
     watch.scan_staging_directory(executor)
     executor.shutdown(wait=True)
@@ -138,3 +140,25 @@ def test_submit_upload_runs_until_item_is_removed_and_clears_in_progress(
 
     assert len(calls) == 2
     assert str(item_path.absolute()) not in watch.in_progress_items
+
+
+def test_submit_upload_skips_start_delay_after_waiting_in_queue(tmp_path, monkeypatch):
+    item_path = tmp_path / "valid-item"
+    item_path.mkdir()
+    sleeps = []
+
+    class FakeDartboardItem:
+        def __init__(self, path):
+            self.path = path
+
+        def upload(self):
+            self.path.rmdir()
+            return True
+
+    monkeypatch.setattr(watch, "DartboardItem", FakeDartboardItem)
+    monkeypatch.setattr(watch.time, "sleep", sleeps.append)
+    config.start_delay = 5
+
+    watch.submit_upload(item_path, queued_at=watch.time.monotonic() - 10)
+
+    assert sleeps == []

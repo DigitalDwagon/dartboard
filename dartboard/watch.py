@@ -57,10 +57,14 @@ def scan_staging_directory(executor: ThreadPoolExecutor) -> None:
 
     for item_path in staging.iterdir():
         if item_path.is_dir():
-            _ = executor.submit(submit_upload, item_path)
+            queued_at = time.monotonic()
+            _ = executor.submit(submit_upload, item_path, queued_at)
 
 
-def submit_upload(item_path: Path) -> None:
+def submit_upload(item_path: Path, queued_at: float | None = None) -> None:
+    if queued_at is None:
+        queued_at = time.monotonic()
+
     item_key = str(item_path.absolute())
     with lock:
         if item_key in in_progress_items:
@@ -74,8 +78,10 @@ def submit_upload(item_path: Path) -> None:
             # Do this in a loop to pick up files uploaded between the end of the "file upload" part of the upload starting
             # while the metadata changes, derive task, etc are being completed.
             # Limited to 2x in case there is some infinite loop somewhere.
-            logging.info(f"Starting upload for {item_path} in {config.start_delay}s...")
-            time.sleep(config.start_delay)
+            remaining_delay = config.start_delay - (time.monotonic() - queued_at)
+            if remaining_delay > 0:
+                logging.info(f"Starting upload for {item_path} in {remaining_delay:.1f}s...")
+                time.sleep(remaining_delay)
             result = DartboardItem(path=item_path.absolute()).upload()
 
             if not result:
@@ -109,5 +115,6 @@ class UploadEventHandler(FileSystemEventHandler):
         item_folder = find_item_folder(path)
         if not item_folder:
             return
-        _ = self.executor.submit(submit_upload, item_folder)
+        queued_at = time.monotonic()
+        _ = self.executor.submit(submit_upload, item_folder, queued_at)
         # self.executor.submit(upload())

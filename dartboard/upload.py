@@ -48,7 +48,7 @@ class DartboardItem:
         self.path: Path = path.absolute()
         self.identifier: str = self._detect_identifier()
 
-        self.logger: logging.Logger = logging.getLogger(__name__)
+        self.logger: logging.Logger = logging.Logger(f"{__name__}.{self.identifier}")
         self.logger.setLevel(logging.INFO)
         self.logger.propagate = False
 

@@ -2,6 +2,7 @@ import json
 
 import pytest
 import requests
+from internetarchive.exceptions import ItemLocateError
 
 from dartboard import cache
 from dartboard.config import config
@@ -76,6 +77,18 @@ def test_upload_sends_files_and_queues_derive_only_on_last_file(
     assert fake_item.upload_calls[-1]["metadata"]["title"] == "Example"
 
 
+def test_item_loggers_do_not_duplicate_lines(tmp_path, capsys):
+    config.fast = True
+    path = make_item_path(tmp_path)
+    first = DartboardItem(path=path)
+    second = DartboardItem(path=path)
+
+    first.logger.info("single log line")
+
+    assert first.logger is not second.logger
+    assert capsys.readouterr().err.count("single log line") == 1
+
+
 def test_upload_sends_size_hint_when_enabled_for_new_item(tmp_path, monkeypatch):
     config.fast = True
     path = make_item_path(tmp_path)
@@ -139,6 +152,73 @@ def test_existing_item_uploads_and_updates_only_changed_metadata(
     assert changes["title"] == "Example"
     assert changes["upload_state"] == "uploaded"
     assert "collection" not in changes
+
+
+def test_new_item_without_post_upload_metadata_edits_skips_item_lookup(
+    tmp_path, monkeypatch
+):
+    config.fast = False
+    path = make_item_path(tmp_path)
+    fake_item = FakeItem(exists=False)
+    monkeypatch.setattr(cache, "get_item", lambda identifier, **kwargs: fake_item)
+
+    def unexpected_wait(identifier):
+        raise AssertionError("A newly uploaded item should not need to be fetched")
+
+    monkeypatch.setattr(cache, "wait_for_item", unexpected_wait)
+
+    assert DartboardItem(path=path).upload() is True
+
+    assert len(fake_item.upload_calls) == 1
+    assert fake_item.metadata_updates == []
+
+
+def test_daemon_defers_metadata_when_item_is_not_locatable(
+    tmp_path, monkeypatch, capsys
+):
+    config.fast = False
+    config.daemon_mode = True
+    path = make_item_path(tmp_path)
+    fake_item = FakeItem(exists=True)
+
+    def reject_metadata_update(changes):
+        raise ItemLocateError("item is not available yet")
+
+    fake_item.modify_metadata = reject_metadata_update
+    monkeypatch.setattr(cache, "get_item", lambda identifier, **kwargs: fake_item)
+
+    assert DartboardItem(path=path).upload() is True
+
+    saved_changes = json.loads((path / "__ia_meta.json").read_text(encoding="utf-8"))
+    assert saved_changes["title"] == "Example"
+    output = capsys.readouterr().err
+    assert output.count("Metadata changes:") == 1
+    assert "deferring changes" in output
+    assert "metadata changes are pending" in output
+    assert "Traceback" not in output
+
+
+def test_daemon_defers_metadata_when_item_is_not_yet_visible(
+    tmp_path, monkeypatch, capsys
+):
+    config.fast = False
+    config.daemon_mode = True
+    path = make_item_path(tmp_path)
+    (path / "__uploader_meta.json").write_text(
+        '{"setUploadState": true}', encoding="utf-8"
+    )
+    fake_item = FakeItem(exists=False)
+    monkeypatch.setattr(cache, "get_item", lambda identifier, **kwargs: fake_item)
+
+    assert DartboardItem(path=path).upload() is True
+
+    saved_changes = json.loads((path / "__ia_meta.json").read_text(encoding="utf-8"))
+    assert saved_changes["title"] == "Example"
+    assert fake_item.metadata_updates == []
+    assert (
+        "Upload completed successfully, but metadata changes are pending for the next pass."
+        in capsys.readouterr().err
+    )
 
 
 def test_metadata_diff_merges_lists_and_applies_additional_files_in_order(

@@ -9,6 +9,7 @@ import shutil
 from pathlib import Path
 
 import requests
+from internetarchive.exceptions import ItemLocateError
 
 from dartboard import cache
 from dartboard.__version__ import version
@@ -309,6 +310,90 @@ class DartboardItem:
 
         return changes
 
+    def _needs_metadata_check(self, settings: UploaderMeta) -> bool:
+        """
+        Whether the metadata at IA needs to be checked, diffed, and updated after upload
+        :param settings: uploader settings
+        :return: true (check for changes) or false (don't check for changes)
+        """
+        if config.fast or config.dry_run:
+            # Fast mode never checks against IA, and dry run can't do this style check.
+            return False
+
+        if self.item_exists and (self.path / "__ia_meta.json").exists():
+            # Since the item wasn't newly created, any metadata may need to be reconciled
+            return True
+
+        if settings.set_upload_state:
+            # Upload state requires a metadata change after every upload
+            return True
+
+        for f in self.path.iterdir():
+            # __ia_meta.json.N is always reconciled after the fact
+            if not f.is_dir() and not f.is_symlink() and f.name.startswith("__ia_meta.json."):
+                return True
+
+        # Technically, set_scanner could add scanner metadata even if there's no metadata file present. However, this
+        # really is not worth checking for, and is probably not the expected or desired outcome when adding files to an
+        # item created by a different tool.
+        return False
+
+    def _update_metadata(self, settings: UploaderMeta, metadata: dict[str, str | list[str]]) -> bool:
+        """
+        Update item metadata.
+        :param settings:
+        :param metadata:
+        :return: True if no changes are necessary or all changes were completed successfully, otherwise returns the needed changes
+        """
+        self.logger.info("Starting post-upload metadata checks...")
+        if not self._needs_metadata_check(settings):
+            self.logger.info("Metadata changes are not necessary, skipping check")
+            return True
+
+        # If the item was newly created, all we have to do is change upload-state and similar if necessary,
+        # and apply changes from "__ia_meta.json.1" and further files.
+        # Otherwise, we should diff the metadata first.
+        # In daemon mode, if the item isn't immediately available, we should just write __ia_meta.json with changes
+        # and exit, edits can be picked up in the next regular on-disk pass, instead of busy-waiting for the item to
+        # be ready.
+
+        if settings.set_upload_state:
+            metadata["upload_state"] = "uploaded"
+
+        metadata_changes = None
+
+        try:
+            if config.daemon_mode:
+                item = cache.get_item(self.identifier, cache=False)
+            else:
+                item = cache.wait_for_item(self.identifier)
+            metadata_changes = self._get_metadata_changes(settings, metadata, new_item=not self.item_exists)
+
+            if not metadata_changes:
+                return True
+
+            if item.exists:
+                self.logger.info(f"Updating metadata for {self.identifier}...")
+                self.logger.info(f"Metadata changes: {json.dumps(metadata_changes, indent=4)}")
+                _ = item.modify_metadata(metadata_changes)  # TODO will the library raise for status for us?
+                return True
+
+        except ItemLocateError as e:
+            if not config.daemon_mode:
+                raise e
+            self.logger.warning(
+                f"Item {self.identifier} is not available for metadata updates yet; deferring changes: {e}")
+        except Exception as e:
+            if not config.daemon_mode:
+                raise e
+            self.logger.exception(f"Failed to update metadata for {self.identifier}: {e}")
+
+        # If we reach this point, update must have failed or there was an exception updating the item
+        if metadata_changes is not None:
+            self.logger.info("Writing metadata changes to __ia_meta.json for next pass...")
+            with open(self.path / "__ia_meta.json", "w", encoding="utf-8") as file:
+                _ = file.write(json.dumps(metadata_changes, indent=4))
+        return False
 
 
     def upload(self) -> bool:
@@ -361,52 +446,18 @@ class DartboardItem:
 
             self._finish_file(Path(local_path))
 
-        # Yay, upload complete! Post upload tasks...
-        if not config.fast and not config.dry_run:
-            # Fast uploads assume there are no after the fact metadata changes, etc.
-            if settings.set_upload_state:
-                metadata["upload_state"] = "uploaded"
+        # Yay, upload complete! Post upload metadata tasks
+        metadata_success = self._update_metadata(settings, metadata)
+        if not metadata_success:
+            self.logger.info(f"Upload completed successfully, but metadata changes are pending for the next pass.")
+            return True
 
-            # If the item was newly created, all we have to do is change upload-state and similar if necessary,
-            # and apply changes from "__ia_meta.json.1" and further files.
-            # Otherwise, we should diff the metadata first.
-            # In daemon mode, if the item isn't immediately available, we should just write __ia_meta.json with changes
-            # and exit, edits can be picked up in the next regular on-disk pass, instead of busy-waiting for the item to
-            # be ready.
-
-            metadata_changes = {}
-
-            try:
-
-                if config.daemon_mode:
-                    item = cache.get_item(self.identifier, cache=False)
-                else:
-                    item = cache.wait_for_item(self.identifier)
-                metadata_changes = self._get_metadata_changes(settings, metadata, new_item=not self.item_exists)
-
-                if not item.exists:
-                    raise RuntimeError(f"Item {item.identifier} doesn't exist (or doesn't exist yet) so metadata can't be changed.")
-
-                if metadata_changes:
-                        self.logger.info(f"Updating metadata for {self.identifier}...")
-                        self.logger.info(f"Metadata changes: {json.dumps(metadata_changes, indent=4)}")
-                        _ = item.modify_metadata(metadata_changes) # TODO will the library raise for status for us?
-
-                if (self.path / "__ia_meta.json").exists():
-                    self._finish_file(self.path / "__ia_meta.json")
-                if (self.path / "__uploader_meta.json").exists():
-                    self._finish_file(self.path / "__uploader_meta.json")
-                self._cleanup_empty_directories()
-
-            except Exception as e:
-                if not config.daemon_mode:
-                    raise e
-                self.logger.exception(f"Failed to update metadata for {self.identifier}: {e}")
-                if metadata_changes:
-                    self.logger.info(f"Writing metadata changes to __ia_meta.json for next pass...")
-
-                    with open(self.path / "__ia_meta.json", "w", encoding="utf-8") as file:
-                        _ = file.write(json.dumps(metadata_changes, indent=4))
+        self.logger.info(f"Final cleanup...")
+        if (self.path / "__ia_meta.json").exists():
+            self._finish_file(self.path / "__ia_meta.json")
+        if (self.path / "__uploader_meta.json").exists():
+            self._finish_file(self.path / "__uploader_meta.json")
+        self._cleanup_empty_directories()
 
         self.logger.info(f"Success! Upload complete - {self.identifier} is now available at https://archive.org/details/{self.identifier}")
         return True

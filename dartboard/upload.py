@@ -267,6 +267,21 @@ class DartboardItem:
                     # For now we just skip it
                     continue
 
+                if key == "scanner":
+                    # Don't add the dartboard scanner to existing items
+                    item_scanner = item_metadata.get(key, [])
+                    item_scanner_values = item_scanner if isinstance(item_scanner, list) else [item_scanner]
+                    metadata_scanner = metadata[key]
+                    metadata_scanner_values = metadata_scanner if isinstance(metadata_scanner, list) else [metadata_scanner]
+                    scanner_additions = [
+                        value
+                        for value in metadata_scanner_values
+                        if value not in item_scanner_values and "dartboard" not in value
+                    ]
+                    if scanner_additions:
+                        existing_diff[key] = list(set(item_scanner_values) | set(scanner_additions))
+                    continue
+
                 if key not in item_metadata:
                     existing_diff[key] = metadata[key]
                     continue

@@ -209,7 +209,7 @@ class DartboardItem:
                 metadata["scanner"].append(f"dartboard (v{version})")
 
         if settings.set_upload_state:
-            metadata["upload_state"] = "uploading"
+            metadata["upload-state"] = "uploading"
 
         return metadata, settings
 
@@ -310,7 +310,7 @@ class DartboardItem:
                 all_diffs.append(json.load(file))
 
         if settings.set_upload_state:
-            all_diffs.append({"upload_state": "uploaded"})
+            all_diffs.append({"upload-state": "uploaded"})
 
         changes: dict[str, str | list[str]] = reduce(_json_merge, all_diffs)
 
@@ -373,7 +373,7 @@ class DartboardItem:
         # be ready.
 
         if settings.set_upload_state:
-            metadata["upload_state"] = "uploaded"
+            metadata["upload-state"] = "uploaded"
 
         metadata_changes = None
 

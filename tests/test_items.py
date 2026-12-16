@@ -86,7 +86,7 @@ def test_load_meta_info_applies_settings_and_adds_scanner(tmp_path):
     assert metadata["title"] == "Example"
     assert metadata["scanner"][0] == "prior scanner"
     assert any(value.startswith("dartboard (v") for value in metadata["scanner"])
-    assert metadata["upload_state"] == "uploading"
+    assert metadata["upload-state"] == "uploading"
     assert settings.set_upload_state is True
     assert settings.derive is False
 

@@ -150,7 +150,7 @@ def test_existing_item_uploads_and_updates_only_changed_metadata(
     assert len(fake_item.upload_calls) == 1
     changes = fake_item.metadata_updates[0]
     assert changes["title"] == "Example"
-    assert changes["upload_state"] == "uploaded"
+    assert changes["upload-state"] == "uploaded"
     assert "collection" not in changes
 
 
@@ -253,8 +253,8 @@ def test_new_item_metadata_changes_include_upload_complete_state(tmp_path):
 
     changes = item._get_metadata_changes(
         UploaderMeta(set_upload_state=True, set_scanner=False),
-        {"title": "Example", "upload_state": "uploading"},
+        {"title": "Example", "upload-state": "uploading"},
         new_item=True,
     )
 
-    assert changes == {"title": "Example", "upload_state": "uploaded"}
+    assert changes == {"title": "Example", "upload-state": "uploaded"}

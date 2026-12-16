@@ -253,6 +253,7 @@ class DartboardItem:
 
     def _get_metadata_changes(self, settings: UploaderMeta, metadata: dict[str, str | list[str]], *, new_item: bool = False) -> dict[str, str | list[str]]:
         existing_diff: dict[str, str | list[str]] = {}
+        item_metadata: dict[str, str | list[str]] = {}
 
         if not new_item:
             item = cache.get_item(self.identifier) # no cache=False here since waiting for the item will get a fresh one into the cache already
@@ -313,6 +314,18 @@ class DartboardItem:
             all_diffs.append({"upload-state": "uploaded"})
 
         changes: dict[str, str | list[str]] = reduce(_json_merge, all_diffs)
+
+        if not new_item:
+            for key, value in list(changes.items()):
+                item_value = item_metadata.get(key)
+                if not isinstance(item_value, list):
+                    continue
+                if isinstance(value, list):
+                    already_present = all(entry in item_value for entry in value)
+                else:
+                    already_present = value in item_value
+                if already_present:
+                    del changes[key]
 
         self.logger.info(f"Finished merging metadata. Changes: {changes}")
 

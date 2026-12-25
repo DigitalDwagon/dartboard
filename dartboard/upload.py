@@ -299,7 +299,8 @@ class DartboardItem:
                 if item_metadata[key] != metadata[key]:
                     existing_diff[key] = metadata[key]
         else:
-            existing_diff = metadata
+            # The initial upload already sent this metadata; only apply post-upload edits.
+            existing_diff = {}
 
         # Check for __ia_meta.json.(N)
         additional_files = [f for f in self.path.iterdir() if not f.is_dir() and not f.is_symlink() and f.name.startswith("__ia_meta.json.")]

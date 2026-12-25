@@ -213,7 +213,7 @@ def test_daemon_defers_metadata_when_item_is_not_yet_visible(
     assert DartboardItem(path=path).upload() is True
 
     saved_changes = json.loads((path / "__ia_meta.json").read_text(encoding="utf-8"))
-    assert saved_changes["title"] == "Example"
+    assert saved_changes == {"upload-state": "uploaded"}
     assert fake_item.metadata_updates == []
     assert (
         "Upload completed successfully, but metadata changes are pending for the next pass."
@@ -257,4 +257,22 @@ def test_new_item_metadata_changes_include_upload_complete_state(tmp_path):
         new_item=True,
     )
 
-    assert changes == {"title": "Example", "upload-state": "uploaded"}
+    assert changes == {"upload-state": "uploaded"}
+
+
+def test_new_item_metadata_changes_include_additional_file_overrides_only(tmp_path):
+    config.fast = True
+    path = make_item_path(tmp_path)
+    (path / "__ia_meta.json.1").write_text(
+        '{"title": "Updated title", "subject": "new subject"}',
+        encoding="utf-8",
+    )
+    item = DartboardItem(path=path)
+
+    changes = item._get_metadata_changes(
+        UploaderMeta(set_scanner=False),
+        {"title": "Example", "mediatype": "data", "collection": "opensource"},
+        new_item=True,
+    )
+
+    assert changes == {"title": "Updated title", "subject": "new subject"}

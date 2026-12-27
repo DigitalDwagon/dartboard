@@ -25,6 +25,9 @@ class FakeItem:
 
     def modify_metadata(self, changes):
         self.metadata_updates.append(changes)
+        response = requests.Response()
+        response.status_code = 200
+        return response
 
 
 def make_item_path(tmp_path, *, with_metadata=True):

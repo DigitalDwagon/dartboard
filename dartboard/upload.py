@@ -404,7 +404,10 @@ class DartboardItem:
             if item.exists:
                 self.logger.info(f"Updating metadata for {self.identifier}...")
                 self.logger.info(f"Metadata changes: {json.dumps(metadata_changes, indent=4)}")
-                _ = item.modify_metadata(metadata_changes)  # TODO will the library raise for status for us?
+                response = item.modify_metadata(metadata_changes)  # TODO will the library raise for status for us?
+                if not isinstance(response, requests.Response):
+                    raise RuntimeError(f"Failed to update metadata for {self.identifier}: {response}")
+                response.raise_for_status()
                 return True
 
         except ItemLocateError as e:
